@@ -215,6 +215,12 @@ final class SyncEngine {
 
     private func refreshFindMyIfNeeded(settings: SettingsStore, logger: LogStore, dryRun: Bool) async {
         guard settings.autoLaunchKillFindMy else { return }
+        // Live mode owns Find My's process lifetime (keep-open + periodic cycle).
+        // A normal launch/kill here would fight the live loop and drop the warm cache.
+        if app?.isLive == true {
+            logger.debug("Skipping Find My launch/kill — live mode is managing the app")
+            return
+        }
         if dryRun {
             logger.info("[DRY] Would refresh Find My (launch/kill)")
         } else {

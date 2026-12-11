@@ -37,6 +37,17 @@ final class AppModel: NSObject, ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var lastScheduledIntervalSec: Double? = nil
 
+    /// Absolute deadline for the active MQTT live session, or `nil` when idle.
+    @Published private(set) var liveUntil: Date? = nil
+    private var liveTask: Task<Void, Never>?
+    /// When Find My was last launched for the current continuous open stretch.
+    private var findMyOpenedAt: Date? = nil
+
+    var isLive: Bool {
+        guard let liveUntil else { return false }
+        return liveUntil > Date()
+    }
+
     override init() {
         super.init()
     }
@@ -45,6 +56,9 @@ final class AppModel: NSObject, ObservableObject {
         self.settings = settings
         self.logger = logger
         syncEngine.bind(settings: settings, logger: logger, app: self)
+        syncEngine.mqtt.onLiveRequest = { [weak self] seconds, who in
+            self?.onLiveRequest(seconds: seconds, who: who)
+        }
         logger.minimumLevel = settings.logLevel
         settings.objectWillChange
             .map { settings.updateIntervalSec }
@@ -169,7 +183,106 @@ final class AppModel: NSObject, ObservableObject {
         timerTask = nil
         nextRun = nil
         lastRunHadWarnings = false
+        endLiveSession(reason: "scheduler stopped")
         syncEngine.mqtt.disconnect()
+    }
+
+    // MARK: - Live mode (MQTT `findmysyncplus/live`)
+
+    /// Handle an inbound live request. Extends `liveUntil` and starts the live loop if needed.
+    func onLiveRequest(seconds: TimeInterval, who: String?) {
+        let until = LiveSession.extendedUntil(current: liveUntil, requestedSeconds: seconds)
+        liveUntil = until
+        let whoSuffix = who.map { " (from \($0))" } ?? ""
+        let remaining = Int(until.timeIntervalSinceNow)
+        logger?.info("Live mode until +\(remaining)s\(whoSuffix)")
+        startLiveTaskIfNeeded()
+    }
+
+    private func startLiveTaskIfNeeded() {
+        guard liveTask == nil else { return }
+        liveTask = Task { @MainActor [weak self] in
+            await self?.runLiveLoop()
+        }
+    }
+
+    private func runLiveLoop() async {
+        guard let settings, let logger else {
+            liveTask = nil
+            return
+        }
+
+        logger.info("Live mode started — Find My will be cycled every "
+                    + "\(Int(LiveSession.maxContinuousFindMySeconds))s to keep locations fresh")
+
+        if settings.autoLaunchKillFindMy {
+            if await FindMyRefresher.ensureRunning(logger: logger) {
+                findMyOpenedAt = Date()
+                await sleepLive(seconds: min(settings.findMyWaitSeconds, 30))
+            }
+        }
+
+        while !Task.isCancelled {
+            guard let until = liveUntil, until > Date() else { break }
+
+            if settings.autoLaunchKillFindMy,
+               LiveSession.needsFindMyCycle(openedAt: findMyOpenedAt) {
+                // Wait out an in-flight sync so we do not terminate mid-read.
+                while isPerformingRun && !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                guard !Task.isCancelled, liveUntil.map({ $0 > Date() }) == true else { break }
+                await FindMyRefresher.cycleForLive(logger: logger, waitSeconds: settings.findMyWaitSeconds)
+                findMyOpenedAt = FindMyRefresher.isRunning() ? Date() : nil
+            }
+
+            if !isPerformingRun {
+                await syncEngine.run(kind: .manual, dryRun: false)
+            }
+
+            guard liveUntil.map({ $0 > Date() }) == true else { break }
+
+            let remaining = liveUntil.map { $0.timeIntervalSinceNow } ?? 0
+            let sleepFor = min(LiveSession.pollIntervalSeconds, max(0.5, remaining))
+            await sleepLive(seconds: sleepFor)
+        }
+
+        await finishLiveLoop(settings: settings, logger: logger)
+    }
+
+    private func finishLiveLoop(settings: SettingsStore, logger: LogStore) async {
+        // A new live request may have arrived while we were exiting. Keep the session
+        // alive in that case instead of clearing the freshly extended deadline.
+        let stillWanted = liveUntil.map { $0 > Date() } ?? false
+        liveTask = nil
+        if stillWanted {
+            logger.info("Live mode extended during teardown — restarting session")
+            startLiveTaskIfNeeded()
+            return
+        }
+        liveUntil = nil
+        if settings.autoLaunchKillFindMy {
+            await FindMyRefresher.terminateIfRunning(logger: logger)
+        }
+        findMyOpenedAt = nil
+        logger.info("Live mode ended")
+    }
+
+    private func endLiveSession(reason: String) {
+        liveUntil = nil
+        let task = liveTask
+        liveTask = nil
+        findMyOpenedAt = nil
+        task?.cancel()
+        if let logger, let settings, settings.autoLaunchKillFindMy {
+            Task { await FindMyRefresher.terminateIfRunning(logger: logger) }
+        }
+        logger?.info("Live mode cancelled (\(reason))")
+    }
+
+    private func sleepLive(seconds: TimeInterval) async {
+        guard seconds > 0 else { return }
+        try? await Task.sleep(for: .seconds(seconds))
     }
 
     @discardableResult
@@ -205,7 +318,15 @@ final class AppModel: NSObject, ObservableObject {
                     break
                 }
 
-                if !Task.isCancelled { await self.syncEngine.run(kind: .scheduled, dryRun: false) }
+                if !Task.isCancelled {
+                    // Live mode owns sync cadence; a scheduled tick would only contend
+                    // for Find My / decrypt without adding fresher data.
+                    if self.isLive {
+                        self.logger?.debug("Skipping scheduled run — live mode is active")
+                    } else {
+                        await self.syncEngine.run(kind: .scheduled, dryRun: false)
+                    }
+                }
             }
         }
         lastScheduledIntervalSec = sec
@@ -286,6 +407,7 @@ final class AppModel: NSObject, ObservableObject {
             return "Running (\(currentRunKind.rawValue))"
         }
         if !isRunning { return "Stopped" }
+        if isLive { return "Running (live)" }
         if lastRunHadWarnings { return "Running (with warnings)" }
         return "Running (Idle)"
     }
