@@ -20,9 +20,16 @@ final class MQTTClient: NSObject, ObservableObject, TransportClient {
     private weak var settings: SettingsStore?
     private var intentionalDisconnect = false
 
+    /// Invoked on the main actor when `{prefix}live` receives a request.
+    var onLiveRequest: (@MainActor (TimeInterval, String?) -> Void)?
+
     func bind(logger: LogStore, settings: SettingsStore) {
         self.logger = logger
         self.settings = settings
+    }
+
+    nonisolated static func liveTopic(prefix: String) -> String {
+        LiveSession.liveTopic(prefix: prefix)
     }
 
     // MARK: - Connection lifecycle
@@ -259,11 +266,33 @@ extension MQTTClient: CocoaMQTTDelegate {
                 self.reconnectTask?.cancel()
                 self.publishedDiscoveryIds.removeAll()
                 self.logger?.info("MQTT connected (discovery will re-publish)")
+                self.subscribeToLiveTopic()
             } else {
                 self.logger?.error("MQTT connection rejected: \(ackDesc)")
                 self.connectionState = .disconnected
             }
         }
+    }
+
+    private func subscribeToLiveTopic() {
+        guard let settings, let client else { return }
+        let topic = Self.liveTopic(prefix: settings.mqttTopicPrefix)
+        client.subscribe(topic, qos: .qos1)
+        logger?.info("MQTT subscribed to \(topic)")
+    }
+
+    func handleInboundLiveMessage(topic: String, retained: Bool, payload: String) {
+        guard let settings else { return }
+        let liveTopic = Self.liveTopic(prefix: settings.mqttTopicPrefix)
+        guard topic == liveTopic else { return }
+        if retained {
+            // A retained live request would re-enter live mode on every reconnect.
+            logger?.warn("MQTT: dropped retained message on \(topic) — republish with retain off")
+            return
+        }
+        let request = LiveSession.parseRequest(payload: payload)
+        logger?.info("MQTT: live request on \(topic) for \(Int(request.seconds))s")
+        onLiveRequest?(request.seconds, request.who)
     }
 
     nonisolated func mqttDidDisconnect(_ mqtt: CocoaMQTT, withError err: (any Error)?) {
@@ -280,7 +309,14 @@ extension MQTTClient: CocoaMQTTDelegate {
 
     nonisolated func mqtt(_ mqtt: CocoaMQTT, didPublishMessage message: CocoaMQTTMessage, id: UInt16) {}
     nonisolated func mqtt(_ mqtt: CocoaMQTT, didPublishAck id: UInt16) {}
-    nonisolated func mqtt(_ mqtt: CocoaMQTT, didReceiveMessage message: CocoaMQTTMessage, id: UInt16) {}
+    nonisolated func mqtt(_ mqtt: CocoaMQTT, didReceiveMessage message: CocoaMQTTMessage, id: UInt16) {
+        let topic = message.topic
+        let retained = message.retained
+        let payload = message.string ?? ""
+        Task { @MainActor in
+            self.handleInboundLiveMessage(topic: topic, retained: retained, payload: payload)
+        }
+    }
     nonisolated func mqtt(_ mqtt: CocoaMQTT, didSubscribeTopics success: NSDictionary, failed: [String]) {}
     nonisolated func mqtt(_ mqtt: CocoaMQTT, didUnsubscribeTopics topics: [String]) {}
     nonisolated func mqttDidPing(_ mqtt: CocoaMQTT) {}

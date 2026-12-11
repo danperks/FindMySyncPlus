@@ -13,6 +13,7 @@
 		CC110004CC110004CC110004 /* LocalStorageDecryptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC110003CC110003CC110003 /* LocalStorageDecryptorTests.swift */; };
 		DD220002DD220002DD220002 /* ModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD220001DD220001DD220001 /* ModelTests.swift */; };
 		EE330002EE330002EE330002 /* SyncEngineGroupingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE330001EE330001EE330001 /* SyncEngineGroupingTests.swift */; };
+		FF440002FF440002FF440002 /* LiveSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF440001FF440001FF440001 /* LiveSessionTests.swift */; };
 		MQTT0001MQTT0001MQTT0001 /* CocoaMQTT in Frameworks */ = {isa = PBXBuildFile; productRef = MQTT0002MQTT0002MQTT0002 /* CocoaMQTT */; };
 /* End PBXBuildFile section */
 
@@ -42,6 +43,7 @@
 		CC110003CC110003CC110003 /* LocalStorageDecryptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalStorageDecryptorTests.swift; sourceTree = "<group>"; };
 		DD220001DD220001DD220001 /* ModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTests.swift; sourceTree = "<group>"; };
 		EE330001EE330001EE330001 /* SyncEngineGroupingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncEngineGroupingTests.swift; sourceTree = "<group>"; };
+		FF440001FF440001FF440001 /* LiveSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSessionTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -119,6 +121,7 @@
 				DD220001DD220001DD220001 /* ModelTests.swift */,
 				EE330001EE330001EE330001 /* SyncEngineGroupingTests.swift */,
 				CC110001CC110001CC110001 /* TextSanitizationTests.swift */,
+				FF440001FF440001FF440001 /* LiveSessionTests.swift */,
 			);
 			path = FindMySyncPlusTests;
 			sourceTree = "<group>";
@@ -279,6 +282,7 @@
 				DD220002DD220002DD220002 /* ModelTests.swift in Sources */,
 				EE330002EE330002EE330002 /* SyncEngineGroupingTests.swift in Sources */,
 				CC110002CC110002CC110002 /* TextSanitizationTests.swift in Sources */,
+				FF440002FF440002FF440002 /* LiveSessionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
